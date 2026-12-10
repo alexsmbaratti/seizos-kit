@@ -12,7 +12,9 @@ import SwiftUI
 /// When the available width is at least `wideThreshold`, `leading` and
 /// `trailing` sit side by side (leading takes `widthRatio` of the width).
 /// Otherwise they stack. If either column has no content, the other fills
-/// the full width. The switch is driven by the width the view is
+/// the full width. Pass `isSwapped: true` to exchange their positions
+/// (trailing first when stacked, trailing on the leading side when wide);
+/// each keeps its own width. The switch is driven by the width the view is
 /// actually given rather than the size class, so it behaves correctly in
 /// Split View and Stage Manager. Both arrangements share the same subviews,
 /// so content keeps its state and animates between them.
@@ -27,11 +29,13 @@ public struct SplitDetailView<
     let widthRatio: CGFloat
     let wideThreshold: CGFloat
     let spacing: CGFloat
+    let isSwapped: Bool
 
     public init(
         widthRatio: CGFloat = 3 / 5,
         wideThreshold: CGFloat = 700,
         spacing: CGFloat = 16,
+        isSwapped: Bool = false,
         @ViewBuilder header: () -> HeaderContent,
         @ViewBuilder leading: () -> LeadingContent,
         @ViewBuilder trailing: () -> TrailingContent
@@ -39,6 +43,7 @@ public struct SplitDetailView<
         self.widthRatio = widthRatio
         self.wideThreshold = wideThreshold
         self.spacing = spacing
+        self.isSwapped = isSwapped
         self.headerContent = header()
         self.leadingContent = leading()
         self.trailingContent = trailing()
@@ -50,7 +55,8 @@ public struct SplitDetailView<
             SplitColumnsLayout(
                 widthRatio: widthRatio,
                 wideThreshold: wideThreshold,
-                spacing: spacing
+                spacing: spacing,
+                isSwapped: isSwapped
             ) {
                 leadingContent
                 trailingContent
@@ -68,11 +74,28 @@ private struct SplitColumnsLayout: Layout {
     var widthRatio: CGFloat
     var wideThreshold: CGFloat
     var spacing: CGFloat
+    var isSwapped: Bool
 
     private struct Arrangement {
         var leading: CGRect
         var trailing: CGRect
         var height: CGFloat
+        var isSideBySide = false
+
+        /// Exchanges the two columns' positions; each keeps its own size.
+        func swapped() -> Arrangement {
+            var a = self
+            if isSideBySide {
+                a.leading.origin.x = trailing.maxX - leading.width
+                a.trailing.origin.x = leading.minX
+            } else {
+                let gap = trailing.minY - leading.maxY
+                a.trailing.origin.y = leading.minY
+                let hasBoth = trailing.height > 0 && leading.height > 0
+                a.leading.origin.y = trailing.height + (hasBoth ? gap : 0)
+            }
+            return a
+        }
     }
 
     private func isEmpty(_ subview: LayoutSubview, width: CGFloat) -> Bool {
@@ -80,6 +103,13 @@ private struct SplitColumnsLayout: Layout {
     }
 
     private func arrange(width: CGFloat, subviews: Subviews) -> Arrangement {
+        let result = naturalArrangement(width: width, subviews: subviews)
+        return isSwapped ? result.swapped() : result
+    }
+
+    private func naturalArrangement(width: CGFloat, subviews: Subviews)
+        -> Arrangement
+    {
         func height(_ index: Int, _ w: CGFloat) -> CGFloat {
             subviews[index].sizeThatFits(.init(width: w, height: nil)).height
         }
@@ -108,7 +138,8 @@ private struct SplitColumnsLayout: Layout {
             return Arrangement(
                 leading: CGRect(x: 0, y: 0, width: lw, height: lh),
                 trailing: CGRect(x: lw + spacing, y: 0, width: tw, height: th),
-                height: max(lh, th)
+                height: max(lh, th),
+                isSideBySide: true
             )
         }
 
