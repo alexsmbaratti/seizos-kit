@@ -11,7 +11,8 @@ import SwiftUI
 ///
 /// When the available width is at least `wideThreshold`, `leading` and
 /// `trailing` sit side by side (leading takes `widthRatio` of the width).
-/// Otherwise they stack. The switch is driven by the width the view is
+/// Otherwise they stack. If either column has no content, the other fills
+/// the full width. The switch is driven by the width the view is
 /// actually given rather than the size class, so it behaves correctly in
 /// Split View and Stage Manager. Both arrangements share the same subviews,
 /// so content keeps its state and animates between them.
@@ -59,17 +60,70 @@ public struct SplitDetailView<
 }
 
 /// Places exactly two subviews: side by side when wide, stacked when narrow.
+///
+/// A column that measures zero height (e.g. its content is all conditional and
+/// currently absent) is treated as empty: the other column fills the full
+/// width and no spacing is added.
 private struct SplitColumnsLayout: Layout {
     var widthRatio: CGFloat
     var wideThreshold: CGFloat
     var spacing: CGFloat
 
-    private func isWide(_ width: CGFloat) -> Bool { width >= wideThreshold }
+    private struct Arrangement {
+        var leading: CGRect
+        var trailing: CGRect
+        var height: CGFloat
+    }
 
-    private func columnWidths(_ width: CGFloat) -> (CGFloat, CGFloat) {
-        let usable = width - spacing
-        let leading = usable * widthRatio
-        return (leading, usable - leading)
+    private func isEmpty(_ subview: LayoutSubview, width: CGFloat) -> Bool {
+        subview.sizeThatFits(.init(width: width, height: nil)).height <= 0
+    }
+
+    private func arrange(width: CGFloat, subviews: Subviews) -> Arrangement {
+        func height(_ index: Int, _ w: CGFloat) -> CGFloat {
+            subviews[index].sizeThatFits(.init(width: w, height: nil)).height
+        }
+
+        let leadingEmpty = isEmpty(subviews[0], width: width)
+        let trailingEmpty = isEmpty(subviews[1], width: width)
+
+        // Single column: whichever side has content takes the full width.
+        if leadingEmpty || trailingEmpty {
+            let lh = leadingEmpty ? 0 : height(0, width)
+            let th = trailingEmpty ? 0 : height(1, width)
+            let gap = (lh > 0 && th > 0) ? spacing : 0
+            return Arrangement(
+                leading: CGRect(x: 0, y: 0, width: width, height: lh),
+                trailing: CGRect(x: 0, y: lh + gap, width: width, height: th),
+                height: lh + gap + th
+            )
+        }
+
+        if width >= wideThreshold {
+            let usable = width - spacing
+            let lw = usable * widthRatio
+            let tw = usable - lw
+            let lh = height(0, lw)
+            let th = height(1, tw)
+            return Arrangement(
+                leading: CGRect(x: 0, y: 0, width: lw, height: lh),
+                trailing: CGRect(x: lw + spacing, y: 0, width: tw, height: th),
+                height: max(lh, th)
+            )
+        }
+
+        let lh = height(0, width)
+        let th = height(1, width)
+        return Arrangement(
+            leading: CGRect(x: 0, y: 0, width: width, height: lh),
+            trailing: CGRect(
+                x: 0,
+                y: lh + spacing,
+                width: width,
+                height: th
+            ),
+            height: lh + spacing + th
+        )
     }
 
     func sizeThatFits(
@@ -79,15 +133,10 @@ private struct SplitColumnsLayout: Layout {
     ) -> CGSize {
         guard subviews.count == 2 else { return .zero }
         let width = proposal.width ?? wideThreshold
-        if isWide(width) {
-            let (lw, tw) = columnWidths(width)
-            let lh = subviews[0].sizeThatFits(.init(width: lw, height: nil)).height
-            let th = subviews[1].sizeThatFits(.init(width: tw, height: nil)).height
-            return CGSize(width: width, height: max(lh, th))
-        }
-        let lh = subviews[0].sizeThatFits(.init(width: width, height: nil)).height
-        let th = subviews[1].sizeThatFits(.init(width: width, height: nil)).height
-        return CGSize(width: width, height: lh + spacing + th)
+        return CGSize(
+            width: width,
+            height: arrange(width: width, subviews: subviews).height
+        )
     }
 
     func placeSubviews(
@@ -97,30 +146,17 @@ private struct SplitColumnsLayout: Layout {
         cache: inout ()
     ) {
         guard subviews.count == 2 else { return }
-        if isWide(bounds.width) {
-            let (lw, tw) = columnWidths(bounds.width)
-            subviews[0].place(
-                at: bounds.origin,
+        let arrangement = arrange(width: bounds.width, subviews: subviews)
+        for (index, rect) in [arrangement.leading, arrangement.trailing]
+            .enumerated()
+        {
+            subviews[index].place(
+                at: CGPoint(
+                    x: bounds.minX + rect.minX,
+                    y: bounds.minY + rect.minY
+                ),
                 anchor: .topLeading,
-                proposal: .init(width: lw, height: nil)
-            )
-            subviews[1].place(
-                at: CGPoint(x: bounds.minX + lw + spacing, y: bounds.minY),
-                anchor: .topLeading,
-                proposal: .init(width: tw, height: nil)
-            )
-        } else {
-            let lh = subviews[0]
-                .sizeThatFits(.init(width: bounds.width, height: nil)).height
-            subviews[0].place(
-                at: bounds.origin,
-                anchor: .topLeading,
-                proposal: .init(width: bounds.width, height: nil)
-            )
-            subviews[1].place(
-                at: CGPoint(x: bounds.minX, y: bounds.minY + lh + spacing),
-                anchor: .topLeading,
-                proposal: .init(width: bounds.width, height: nil)
+                proposal: .init(width: rect.width, height: nil)
             )
         }
     }
