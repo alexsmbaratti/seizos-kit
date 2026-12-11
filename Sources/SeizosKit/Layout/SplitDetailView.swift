@@ -7,6 +7,10 @@
 
 import SwiftUI
 
+#if os(iOS) || os(visionOS)
+    import UIKit
+#endif
+
 /// A detail layout that shows a header above two content columns.
 ///
 /// When the available width is at least `wideThreshold`, `leading` and
@@ -14,7 +18,9 @@ import SwiftUI
 /// Otherwise they stack. If either column has no content, the other fills
 /// the full width. Pass `isSwapped: true` to exchange their positions
 /// (trailing first when stacked, trailing on the leading side when wide);
-/// each keeps its own width. The switch is driven by the width the view is
+/// each keeps its own width. On a hinged device (iOS and visionOS 27.1+) that
+/// is partially folded, the columns split evenly (`foldedWidthRatio`) instead
+/// of by `widthRatio`; fully open or closed, `widthRatio` applies. The switch is driven by the width the view is
 /// actually given rather than the size class, so it behaves correctly in
 /// Split View and Stage Manager. Both arrangements share the same subviews,
 /// so content keeps its state and animates between them.
@@ -27,12 +33,16 @@ public struct SplitDetailView<
     let leadingContent: LeadingContent
     let trailingContent: TrailingContent
     let widthRatio: CGFloat
+    let foldedWidthRatio: CGFloat
     let wideThreshold: CGFloat
     let spacing: CGFloat
     let isSwapped: Bool
 
+    @State private var isPartiallyFolded = false
+
     public init(
         widthRatio: CGFloat = 3 / 5,
+        foldedWidthRatio: CGFloat = 1 / 2,
         wideThreshold: CGFloat = 700,
         spacing: CGFloat = 16,
         isSwapped: Bool = false,
@@ -41,6 +51,7 @@ public struct SplitDetailView<
         @ViewBuilder trailing: () -> TrailingContent
     ) {
         self.widthRatio = widthRatio
+        self.foldedWidthRatio = foldedWidthRatio
         self.wideThreshold = wideThreshold
         self.spacing = spacing
         self.isSwapped = isSwapped
@@ -53,7 +64,7 @@ public struct SplitDetailView<
         VStack(alignment: .leading, spacing: spacing) {
             headerContent
             SplitColumnsLayout(
-                widthRatio: widthRatio,
+                widthRatio: isPartiallyFolded ? foldedWidthRatio : widthRatio,
                 wideThreshold: wideThreshold,
                 spacing: spacing,
                 isSwapped: isSwapped
@@ -62,8 +73,39 @@ public struct SplitDetailView<
                 trailingContent
             }
         }
+        #if os(iOS) || os(visionOS)
+            .background {
+                if #available(iOS 27.1, visionOS 27.1, *) {
+                    HingeObserver(isPartiallyOpen: $isPartiallyFolded)
+                        .allowsHitTesting(false)
+                }
+            }
+        #endif
     }
 }
+
+#if os(iOS) || os(visionOS)
+    /// Reports whether the device's hinge is partially open, using
+    /// `UIHingeInteraction` (UIKit has no SwiftUI counterpart yet).
+    @available(iOS 27.1, visionOS 27.1, *)
+    private struct HingeObserver: UIViewRepresentable {
+        @Binding var isPartiallyOpen: Bool
+
+        func makeUIView(context: Context) -> UIView {
+            let view = UIView()
+            let isPartiallyOpen = $isPartiallyOpen
+            view.addInteraction(
+                UIHingeInteraction { _, update in
+                    isPartiallyOpen.wrappedValue =
+                        update.hinge?.status == .partiallyOpen
+                }
+            )
+            return view
+        }
+
+        func updateUIView(_ uiView: UIView, context: Context) {}
+    }
+#endif
 
 /// Places exactly two subviews: side by side when wide, stacked when narrow.
 ///
