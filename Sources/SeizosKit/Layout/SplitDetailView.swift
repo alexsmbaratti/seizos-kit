@@ -12,9 +12,9 @@ import SwiftUI
 /// When the available width is at least `wideThreshold`, `leading` and
 /// `trailing` sit side by side (leading takes `widthRatio` of the width).
 /// Otherwise they stack. If either column has no content, the other fills
-/// the full width. Pass `isSwapped: true` to exchange their positions
-/// (trailing first when stacked, trailing on the leading side when wide);
-/// each keeps its own width. The switch is driven by the width the view is
+/// the full width. Pass `isSwapped: true` to exchange their positions when
+/// side by side (`trailing` goes on the leading side); each keeps its own
+/// width. Stacked order is always `leading` then `trailing`. The switch is driven by the width the view is
 /// actually given rather than the size class, so it behaves correctly in
 /// Split View and Stage Manager. Both arrangements share the same subviews,
 /// so content keeps its state and animates between them.
@@ -82,18 +82,13 @@ private struct SplitColumnsLayout: Layout {
         var height: CGFloat
         var isSideBySide = false
 
-        /// Exchanges the two columns' positions; each keeps its own size.
+        /// Exchanges the two columns' horizontal positions; each keeps its own
+        /// size. Only meaningful side by side; stacked order is never swapped.
         func swapped() -> Arrangement {
+            guard isSideBySide else { return self }
             var a = self
-            if isSideBySide {
-                a.leading.origin.x = trailing.maxX - leading.width
-                a.trailing.origin.x = leading.minX
-            } else {
-                let gap = trailing.minY - leading.maxY
-                a.trailing.origin.y = leading.minY
-                let hasBoth = trailing.height > 0 && leading.height > 0
-                a.leading.origin.y = trailing.height + (hasBoth ? gap : 0)
-            }
+            a.leading.origin.x = trailing.maxX - leading.width
+            a.trailing.origin.x = leading.minX
             return a
         }
     }
